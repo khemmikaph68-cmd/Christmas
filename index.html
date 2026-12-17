@@ -332,13 +332,19 @@ const CONFIG = {
   function placeEnvelope(scale, cx, cy) {
     const key = W + 'x' + H; if (key === envKey) return; envKey = key;
     const w = envEl.offsetWidth || 70, h = envEl.offsetHeight || 70;
-    const yUnit = 1.9;                                   // ความสูงบนต้นที่จะวางจดหมาย
-    const sy = cy - (yUnit - 1.75) * scale;
-    const treeEdge = cx + (coneR(yUnit) + 0.15) * scale;   // ขอบขวาของต้น
-    let x = (treeEdge + W) / 2 - w / 2 + 0;                // กึ่งกลางช่องว่างขวาของต้น (+ ขวา / - ซ้าย)
-    x = Math.min(x, W - w - 8);
+    // วางจดหมายใต้ต้นคริสต์มาส: หาขอบล่างสุดของพื้นหิมะบนจอ แล้วเว้นระยะลงมา
+    const D = 10, CAMY = 1.75;
+    let groundBottom = 0;
+    for (const zr of [-1.8, 1.8]) {
+      const yy = -CAMY, y2 = yy * cp - zr * sp, z2 = yy * sp + zr * cp, f = D / (D + z2);
+      groundBottom = Math.max(groundBottom, cy - y2 * f * scale - (CAMY - 1.7) * scale);
+    }
+    const GAP = 40;                                   // ระยะห่างจากต้น (px) เพิ่ม = ลงต่ำ
+    const OFFSET_X = 0;                               // + ขวา / - ซ้าย
+    let x = cx - w / 2 + OFFSET_X;
+    let y = Math.min(groundBottom + GAP, H - h - 12);
     envEl.style.left = x + 'px';
-    envEl.style.top = (sy - h / 2) + 'px';
+    envEl.style.top = y + 'px';
   }
   const ease = t => t < 0 ? 0 : t > 1 ? 1 : 1 - Math.pow(1 - t, 3);
   const PITCH = 0.13, cp = Math.cos(PITCH), sp = Math.sin(PITCH);
