@@ -33,7 +33,7 @@
   #envWrap.show { opacity: 1; pointer-events: auto; }
   #envBtn {
     border: 0; background: none; cursor: pointer; padding: 0;
-    width: clamp(46px, 12vw, 70px);
+    width: clamp(38px, 9vw, 54px);   /* ขนาดไอคอนจดหมาย */
     filter: drop-shadow(0 0 14px rgba(255,170,190,.55));
     animation: wiggle 2.2s ease-in-out infinite;
     transform-origin: 50% 60%;
@@ -41,7 +41,7 @@
   #envBtn img { width: 100%; display: block; user-select: none; -webkit-user-drag: none; }
   #envBtn:hover { animation-duration: 1s; }
   #hint {
-    font-size: 11px; color: #ffd6e0; letter-spacing: .5px; white-space: nowrap;
+    font-size: 10px; color: #ffd6e0; letter-spacing: .5px; white-space: nowrap;
     text-shadow: 0 0 8px rgba(255,120,160,.6);
     animation: pulse 2.2s ease-in-out infinite;
   }
@@ -332,19 +332,11 @@ const CONFIG = {
   function placeEnvelope(scale, cx, cy) {
     const key = W + 'x' + H; if (key === envKey) return; envKey = key;
     const w = envEl.offsetWidth || 70, h = envEl.offsetHeight || 70;
-    // วางจดหมายใต้ต้นคริสต์มาส: หาขอบล่างสุดของพื้นหิมะบนจอ แล้วเว้นระยะลงมา
-    const D = 10, CAMY = 1.75;
-    let groundBottom = 0;
-    for (const zr of [-1.8, 1.8]) {
-      const yy = -CAMY, y2 = yy * cp - zr * sp, z2 = yy * sp + zr * cp, f = D / (D + z2);
-      groundBottom = Math.max(groundBottom, cy - y2 * f * scale - (CAMY - 1.7) * scale);
-    }
-    const GAP = 40;                                   // ระยะห่างจากต้น (px) เพิ่ม = ลงต่ำ
-    const OFFSET_X = 0;                               // + ขวา / - ซ้าย
-    let x = cx - w / 2 + OFFSET_X;
-    let y = Math.min(groundBottom + GAP, H - h - 12);
-    envEl.style.left = x + 'px';
-    envEl.style.top = y + 'px';
+    // วางจดหมายที่มุมขวาล่างของจอ
+    const MARGIN_RIGHT = 16;                          // ระยะห่างจากขอบขวา (px) เพิ่ม = ไปทางซ้าย
+    const MARGIN_BOTTOM = 24;                         // ระยะห่างจากขอบล่าง (px) เพิ่ม = ขึ้นสูง
+    envEl.style.left = (W - w - MARGIN_RIGHT) + 'px';
+    envEl.style.top = (H - h - MARGIN_BOTTOM) + 'px';
   }
   const ease = t => t < 0 ? 0 : t > 1 ? 1 : 1 - Math.pow(1 - t, 3);
   const PITCH = 0.13, cp = Math.cos(PITCH), sp = Math.sin(PITCH);
