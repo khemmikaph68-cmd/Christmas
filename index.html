@@ -140,9 +140,14 @@ const CONFIG = {
      ========================================================= */
   const cv = document.getElementById('scene');
   const ctx = cv.getContext('2d');
+  // มือถือ: ลดจำนวนจุดและความละเอียดจอลง ให้หมุนลื่น (ขนาดจุดใหญ่ขึ้นชดเชย หน้าตาเหมือนเดิม)
+  const MOBILE = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 700;
+  const Q = MOBILE ? 0.5 : 1;                       // สัดส่วนจำนวนจุด
+  const SIZE_K = MOBILE ? 1.3 : 1;                  // ขยายจุดชดเชย
+  const cnt = n => Math.round(n * Q);
   let W = 0, H = 0, DPR = 1;
   function resize() {
-    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    DPR = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.5 : 2);
     W = innerWidth; H = innerHeight;
     cv.width = W * DPR; cv.height = H * DPR;
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -171,19 +176,19 @@ const CONFIG = {
   };
 
   // --- snowy ground disk
-  for (let i = 0; i < 3200; i++) {
+  for (let i = 0; i < cnt(3200); i++) {
     const a = rnd(0, Math.PI * 2), r = Math.sqrt(Math.random()) * 1.75;
     const g = rnd(165, 235);
     add(Math.cos(a) * r, rnd(-0.03, 0.03), Math.sin(a) * r, [g, g + 4, g + 12], rnd(1.2, 2), rnd(0, .6), { dur: rnd(1, 1.6) });
   }
   // --- trunk
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < cnt(260); i++) {
     const a = rnd(0, Math.PI * 2), r = rnd(0, .16);
     add(Math.cos(a) * r, rnd(0, TREE_BOT + .1), Math.sin(a) * r, jit([95, 60, 35], 12), 2, rnd(.4, .8));
   }
   // --- foliage (cone surface + some volume)
   const greens = [[18, 105, 45], [28, 135, 55], [40, 160, 70], [15, 85, 40], [60, 170, 80]];
-  for (let i = 0; i < 11000; i++) {
+  for (let i = 0; i < cnt(11000); i++) {
     const y = TREE_BOT + Math.pow(Math.random(), 0.75) * (TREE_TOP - TREE_BOT);
     const a = rnd(0, Math.PI * 2);
     const r = coneR(y) * Math.pow(Math.random(), 0.28);
@@ -193,7 +198,7 @@ const CONFIG = {
   }
   // --- ribbon spiral (red with gold edge)
   const TURNS = 5.2;
-  for (let i = 0; i < 2600; i++) {
+  for (let i = 0; i < cnt(2600); i++) {
     const u = Math.random();
     const y = TREE_BOT + 0.1 + u * (TREE_TOP - TREE_BOT - 0.35);
     const a = u * TURNS * Math.PI * 2;
@@ -211,7 +216,7 @@ const CONFIG = {
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r, cy = y - 0.1;
     const base = ornCols[k % ornCols.length], rad = rnd(0.07, 0.11);
     const delay = 5.0 + Math.random() * 1.2;
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < Math.max(40, cnt(70)); i++) {
       const th = rnd(0, Math.PI * 2), ph = Math.acos(rnd(-1, 1));
       const sx = Math.sin(ph) * Math.cos(th), sy = Math.cos(ph), sz = Math.sin(ph) * Math.sin(th);
       const shade = 0.75 + 0.35 * sy;
@@ -244,7 +249,7 @@ const CONFIG = {
   gifts.forEach(([deg, dist, [sx, sy, sz], box, rib], gi) => {
     const a = deg * Math.PI / 180, cx = Math.cos(a) * dist, cz = Math.sin(a) * dist, rot = rnd(0, 1.5);
     const cr = Math.cos(rot), sr = Math.sin(rot), delay = 5.4 + gi * 0.15;
-    const n = 700;
+    const n = cnt(700);
     for (let i = 0; i < n; i++) {
       // point on box surface
       let lx = rnd(-.5, .5), ly = rnd(0, 1), lz = rnd(-.5, .5);
@@ -268,16 +273,31 @@ const CONFIG = {
   });
 
   const N = P.length;
-  const order = new Uint32Array(N); for (let i = 0; i < N; i++) order[i] = i;
+  // typed arrays (faster than objects in the hot loop)
+  const TX = new Float32Array(N), TY = new Float32Array(N), TZ = new Float32Array(N);
+  const SX = new Float32Array(N), SY = new Float32Array(N), SZ = new Float32Array(N);
+  const DL = new Float32Array(N), DU = new Float32Array(N), SIZE = new Float32Array(N), BILL = new Uint8Array(N);
   const PX = new Float32Array(N), PY = new Float32Array(N), PZ = new Float32Array(N), PS = new Float32Array(N), PV = new Uint8Array(N);
-  const LEVELS = 6;
-  P.forEach(p => {
-    p.cols = [];
+  const LEVELS = 6, SUB = 3, BUCKETS = LEVELS * SUB;  // depth buckets (counting sort instead of full sort)
+  // quantized colour palette so the same colour string is reused
+  const palette = [], palIdx = new Map(), COL = new Uint16Array(N * LEVELS);
+  let ASSEMBLED_AT = 0;
+  P.forEach((p, i) => {
+    TX[i] = p.x; TY[i] = p.y; TZ[i] = p.z; SX[i] = p.sx; SY[i] = p.sy; SZ[i] = p.sz;
+    DL[i] = p.delay; DU[i] = p.dur; SIZE[i] = p.size * SIZE_K; BILL[i] = p.bill;
+    ASSEMBLED_AT = Math.max(ASSEMBLED_AT, p.delay + p.dur);
     for (let l = 0; l < LEVELS; l++) {
-      const k = 0.42 + 0.58 * (l / (LEVELS - 1));
-      p.cols.push(`rgb(${Math.min(255, p.r * k) | 0},${Math.min(255, p.g * k) | 0},${Math.min(255, p.b * k) | 0})`);
+      const k = 0.42 + 0.58 * (l / (LEVELS - 1)), q = v => Math.min(255, ((v * k) / 12 | 0) * 12);
+      const key = `rgb(${q(p.r)},${q(p.g)},${q(p.b)})`;
+      let id = palIdx.get(key); if (id === undefined) { id = palette.length; palette.push(key); palIdx.set(key, id); }
+      COL[i * LEVELS + l] = id;
     }
   });
+  // static draw order grouped by colour -> fewer fillStyle changes
+  const byColor = new Uint32Array(N); for (let i = 0; i < N; i++) byColor[i] = i;
+  byColor.sort((a, b) => COL[a * LEVELS] - COL[b * LEVELS]);
+  const GLOWS = []; P.forEach((p, i) => { if (p.glow) GLOWS.push(i); });
+  const bucketOf = new Uint8Array(N), bucketStart = new Uint32Array(BUCKETS + 1), order = new Uint32Array(N);
 
   // glow sprite
   const glow = document.createElement('canvas'); glow.width = glow.height = 64;
@@ -285,9 +305,20 @@ const CONFIG = {
     gr.addColorStop(0, 'rgba(255,240,200,1)'); gr.addColorStop(.25, 'rgba(255,200,120,.55)'); gr.addColorStop(1, 'rgba(255,160,80,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
 
+  // star sprite (drawn once)
+  const starImg = document.createElement('canvas'); starImg.width = starImg.height = 256;
+  { const g = starImg.getContext('2d'), R0 = 80; g.translate(128, 128); g.beginPath();
+    for (let n = 0; n < 10; n++) { const a = -Math.PI / 2 + n * Math.PI / 5, rr = n % 2 ? R0 * 0.45 : R0;
+      n ? g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : g.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    g.closePath();
+    const gr = g.createRadialGradient(-R0 * .15, -R0 * .2, R0 * .05, 0, 0, R0);
+    gr.addColorStop(0, '#fff6c8'); gr.addColorStop(.45, '#ffd24a'); gr.addColorStop(1, '#e09a12');
+    g.shadowColor = 'rgba(255,200,80,.85)'; g.shadowBlur = R0 * 0.6; g.fillStyle = gr; g.fill(); g.shadowBlur = 0;
+    g.lineJoin = 'round'; g.lineWidth = R0 * 0.06; g.strokeStyle = '#b8740a'; g.stroke(); }
+
   // falling snow (screen-space-ish 3D)
   const SNOW = [];
-  for (let i = 0; i < 420; i++) SNOW.push({ x: rnd(-6, 6), y: rnd(-1, 7), z: rnd(-6, 6), v: rnd(.15, .45), s: rnd(.8, 2.2), ph: rnd(0, 6.28) });
+  for (let i = 0; i < (MOBILE ? 200 : 420); i++) SNOW.push({ x: rnd(-6, 6), y: rnd(-1, 7), z: rnd(-6, 6), v: rnd(.15, .45), s: rnd(.8, 2.2), ph: rnd(0, 6.28) });
 
   // camera / interaction
   let rotY = 0, rotVel = 0.28, dragging = false, lastX = 0, userBoost = 0;
@@ -324,73 +355,65 @@ const CONFIG = {
     const D = 10, CAMY = 1.75;
     placeEnvelope(scale, cx, cy);
 
-    const project = (x, y, z, out, i) => {
-      const b = P[i].bill, xr = b ? x : x * cr - z * sr, zr = b ? z : x * sr + z * cr;
-      const yy = y - CAMY;
-      const y2 = yy * cp - zr * sp, z2 = yy * sp + zr * cp;
-      const f = D / (D + z2);
-      PX[i] = cx + xr * f * scale; PY[i] = cy - (y2 + 0.0) * f * scale - (CAMY - 1.7) * scale; PZ[i] = z2; PS[i] = f;
-    };
-
-    let vis = 0;
+    const assembled = T > ASSEMBLED_AT, sizeK = scale / 95, cs = CAMY - 1.7;
+    bucketStart.fill(0);
     for (let i = 0; i < N; i++) {
-      const p = P[i];
-      const k = ease((T - p.delay) / p.dur);
-      if (k <= 0) { PV[i] = 0; continue; }
-      PV[i] = 1; vis++;
-      const x = p.sx + (p.x - p.sx) * k, y = p.sy + (p.y - p.sy) * k, z = p.sz + (p.z - p.sz) * k;
-      project(x, y, z, null, i);
+      let x = TX[i], y = TY[i], z = TZ[i];
+      if (!assembled) {
+        const k = ease((T - DL[i]) / DU[i]);
+        if (k <= 0) { PV[i] = 0; continue; }
+        x = SX[i] + (x - SX[i]) * k; y = SY[i] + (y - SY[i]) * k; z = SZ[i] + (z - SZ[i]) * k;
+      }
+      PV[i] = 1;
+      const b = BILL[i], xr = b ? x : x * cr - z * sr, zr = b ? z : x * sr + z * cr;
+      const yy = y - CAMY, y2 = yy * cp - zr * sp, z2 = yy * sp + zr * cp, f = D / (D + z2);
+      PX[i] = cx + xr * f * scale; PY[i] = cy - y2 * f * scale - cs * scale; PZ[i] = z2; PS[i] = f;
+      const depth = Math.max(0, Math.min(0.9999, (z2 + 2.2) / 4.4));      // 0 near .. 1 far
+      const bk = (depth * BUCKETS) | 0; bucketOf[i] = bk; bucketStart[bk + 1]++;
     }
-    // depth sort (far first)
-    order.sort((a, b) => PZ[b] - PZ[a]);
+    // counting sort far -> near (stable, keeps colour grouping)
+    for (let k = 0; k < BUCKETS; k++) bucketStart[k + 1] += bucketStart[k];
+    // far buckets first
+    const pos = new Uint32Array(BUCKETS); let acc = 0;
+    for (let k = BUCKETS - 1; k >= 0; k--) { pos[k] = acc; acc += bucketStart[k + 1] - bucketStart[k]; }
+    for (let j = 0; j < N; j++) { const i = byColor[j]; if (PV[i]) order[pos[bucketOf[i]]++] = i; }
 
-    for (let j = 0; j < N; j++) {
-      const i = order[j]; if (!PV[i]) continue;
-      const p = P[i];
-      const depth = Math.max(0, Math.min(1, (PZ[i] + 2.2) / 4.4)); // 0 near .. 1 far
-      let lvl = ((1 - depth) * (LEVELS - 1) + 0.5) | 0;
-      ctx.fillStyle = p.cols[lvl];
-      const s = p.size * PS[i] * (scale / 95);
+    let lastCol = -1;
+    for (let j = 0; j < acc; j++) {
+      const i = order[j];
+      const lvl = (LEVELS - 1) - ((bucketOf[i] / SUB) | 0);
+      const c = COL[i * LEVELS + lvl];
+      if (c !== lastCol) { ctx.fillStyle = palette[c]; lastCol = c; }
+      const s = SIZE[i] * PS[i] * sizeK;
       ctx.fillRect(PX[i] - s / 2, PY[i] - s / 2, s, s);
     }
     // glows (lights, star, highlights)
     ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < N; i++) {
-      const p = P[i]; if (!p.glow || !PV[i]) continue;
+    for (const i of GLOWS) {
+      if (!PV[i]) continue;
+      const p = P[i];
       const k = ease((T - p.delay) / p.dur);
       const tw = 0.55 + 0.45 * Math.sin(T * 3 + p.tw);
       const g = p.glow * (p.glow > 2 ? (0.85 + 0.15 * Math.sin(T * 2)) : tw) * k;
-      const r = (p.glow > 2 ? 9 : 7) * g * PS[i] * (scale / 95);
+      const r = (p.glow > 2 ? 9 : 7) * g * PS[i] * sizeK;
       ctx.globalAlpha = p.glow > 2 ? 0.55 : (PZ[i] > 0.4 ? 0.25 : 0.7);
       ctx.drawImage(glow, PX[i] - r, PY[i] - r, r * 2, r * 2);
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
 
-    // star on top: crisp 5-point star that always faces the viewer
+    // star on top (pre-rendered sprite, always faces the viewer)
     if (PV[STAR_IDX]) {
       const k = ease((T - 6.4) / 1.0);
       const R0 = 0.27 * scale * PS[STAR_IDX] * (0.6 + 0.4 * k) * (1 + 0.03 * Math.sin(T * 2.2));
-      const sx = PX[STAR_IDX], sy = PY[STAR_IDX];
-      ctx.save();
+      const half = R0 * 128 / 80;
       ctx.globalAlpha = k;
-      ctx.translate(sx, sy);
-      ctx.beginPath();
-      for (let n = 0; n < 10; n++) {
-        const a = -Math.PI / 2 + n * Math.PI / 5, rr = n % 2 ? R0 * 0.45 : R0;
-        n ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
-      }
-      ctx.closePath();
-      const gr = ctx.createRadialGradient(-R0 * .15, -R0 * .2, R0 * .05, 0, 0, R0);
-      gr.addColorStop(0, '#fff6c8'); gr.addColorStop(.45, '#ffd24a'); gr.addColorStop(1, '#e09a12');
-      ctx.shadowColor = 'rgba(255,200,80,.85)'; ctx.shadowBlur = R0 * 0.6;
-      ctx.fillStyle = gr; ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(1, R0 * 0.06); ctx.strokeStyle = '#b8740a'; ctx.stroke();
-      ctx.restore();
+      ctx.drawImage(starImg, PX[STAR_IDX] - half, PY[STAR_IDX] - half, half * 2, half * 2);
+      ctx.globalAlpha = 1;
     }
 
     // snow
+    ctx.fillStyle = '#fff';
     for (const s of SNOW) {
       s.y -= s.v * dt; if (s.y < -0.5) { s.y = 7; s.x = rnd(-6, 6); s.z = rnd(-6, 6); }
       const x = s.x + Math.sin(T * .6 + s.ph) * 0.15;
@@ -399,11 +422,12 @@ const CONFIG = {
       if (D + z2 < 1) continue;
       const f = D / (D + z2);
       const a = Math.min(1, T / 2) * (0.35 + 0.5 * (1 - Math.min(1, (z2 + 6) / 12)));
-      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+      ctx.globalAlpha = a;
       const sz = s.s * f;
       ctx.fillRect(cx + xr * f * scale, cy - y2 * f * scale, sz, sz);
     }
 
+    ctx.globalAlpha = 1;
     if (!revealed && T > 7.6) {
       revealed = true;
       document.getElementById('greet').classList.add('show');
